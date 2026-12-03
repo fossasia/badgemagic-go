@@ -82,7 +82,7 @@ func (m *Message) SetImage(img image.Image) error {
 	for i := 0; i < imgWidth; i += 8 {
 		for j := 0; j < 11; j++ {
 			for b := 0; b < 8 && i+b < imgWidth; b++ {
-				pixelValue := color.GrayModel.Convert(img.At(i+b, j)).(color.Gray).Y
+				pixelValue := color.GrayModel.Convert(img.At(bounds.Min.X+i+b, bounds.Min.Y+j)).(color.Gray).Y
 				if pixelValue > 0x7f {
 					m.Columns[i/8][j] |= 1 << uint(7-b)
 				}
