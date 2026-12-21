@@ -55,6 +55,13 @@ const (
 	ModeLaser
 )
 
+const (
+	// maxMessages is the number of message slots in the packet header
+	maxMessages = 8
+	// maxSpeed is the fastest speed the badge supports, 0 is the slowest
+	maxSpeed = 7
+)
+
 // Message one frame
 type Message struct {
 	Speed   int
@@ -162,6 +169,9 @@ func (p Packet) MarshalBinary() (data []byte, err error) {
 	ph.Tm.Hr = byte(p.Timestamp.Hour())
 	ph.Tm.Mi = byte(p.Timestamp.Minute())
 	ph.Tm.Sc = byte(p.Timestamp.Second())
+	if len(p.Messages) > maxMessages {
+		return nil, fmt.Errorf("too many messages: %d, the badge holds at most %d", len(p.Messages), maxMessages)
+	}
 	messageBytes := []byte{}
 
 	for idx, msg := range p.Messages {
@@ -238,6 +248,47 @@ func (d *TextGenerator) DrawString(s string) (img image.Image, err error) {
 	return fontDrawer.Dst, nil
 }
 
+// parseMode converts the value of the -mode flag to a DisplayMode
+func parseMode(name string) (DisplayMode, error) {
+	switch name {
+	case "left":
+		return ModeScrollLeft, nil
+	case "right":
+		return ModeScrollRight, nil
+	case "up":
+		return ModeScrollUp, nil
+	case "down":
+		return ModeScrollDown, nil
+	case "center":
+		return ModeStillCenter, nil
+	case "anim":
+		return ModeAnimation, nil
+	case "drop":
+		return ModeDropDown, nil
+	case "curtain":
+		return ModeCurtain, nil
+	case "laser":
+		return ModeLaser, nil
+	}
+	return 0, fmt.Errorf("unknown mode %q", name)
+}
+
+// checkSpeed reports whether the badge supports the given speed
+func checkSpeed(speed int) error {
+	if speed < 0 || speed > maxSpeed {
+		return fmt.Errorf("speed %d is out of range 0-%d", speed, maxSpeed)
+	}
+	return nil
+}
+
+// checkSettings validates the current values of the -mode and -speed flags
+func checkSettings(mode string, speed int) error {
+	if _, err := parseMode(mode); err != nil {
+		return err
+	}
+	return checkSpeed(speed)
+}
+
 func main() {
 	usbIDFlag := flag.String("devid", "0416:5020", "USB device ID")
 	deviceIndex := flag.Int("devnr", 0, "device index (default 0)")
@@ -253,6 +304,10 @@ func main() {
 	gfxFlag := flag.String("gfx", "", "Load image from file instead of message (repeatable)")
 	hintingFlag := flag.String("hinting", "full", "TTF hinting (full / none)")
 	flag.Parse()
+	// Checked here so that a bad value is rejected even if no message uses it
+	if err := checkSettings(*modeFlag, *speedFlag); err != nil {
+		log.Fatal(err)
+	}
 	var usbIDVendor, usbIDDevice uint16
 	fmt.Sscanf(*usbIDFlag, "%04x:%04x", &usbIDVendor, &usbIDDevice)
 	di, err := hid.Enumerate(usbIDVendor, usbIDDevice)
@@ -262,8 +317,11 @@ func main() {
 	if len(di) < 1 {
 		log.Fatalf("Could not find any devices")
 	}
+	if *deviceIndex < 0 || *deviceIndex >= len(di) {
+		log.Fatalf("Invalid -devnr %d: found %d device(s), numbered from 0", *deviceIndex, len(di))
+	}
 	dev := di[*deviceIndex]
-	devOpen, err := di[*deviceIndex].Open()
+	devOpen, err := dev.Open()
 	if err != nil {
 		log.Fatalf("Could not open device %#v: %s", di[0], err)
 	}
@@ -301,7 +359,15 @@ func main() {
 			}
 			switch arg {
 			case "-mode", "-speed", "-gfx":
-				flag.Set(arg[1:], args[idx+1])
+				if idx+1 >= len(args) {
+					log.Fatalf("Missing value for %s", arg)
+				}
+				if err := flag.Set(arg[1:], args[idx+1]); err != nil {
+					log.Fatalf("Invalid value %q for %s: %s", args[idx+1], arg, err)
+				}
+				if err := checkSettings(*modeFlag, *speedFlag); err != nil {
+					log.Fatal(err)
+				}
 				skipNextArg = true
 				continue
 			case "-blink":
@@ -317,26 +383,9 @@ func main() {
 				*borderFlag = false
 				continue
 			}
-			var mode DisplayMode
-			switch *modeFlag {
-			case "left":
-				mode = ModeScrollLeft
-			case "right":
-				mode = ModeScrollRight
-			case "up":
-				mode = ModeScrollUp
-			case "down":
-				mode = ModeScrollDown
-			case "center":
-				mode = ModeStillCenter
-			case "anim":
-				mode = ModeAnimation
-			case "drop":
-				mode = ModeDropDown
-			case "curtain":
-				mode = ModeCurtain
-			case "laser":
-				mode = ModeLaser
+			mode, err := parseMode(*modeFlag)
+			if err != nil {
+				log.Fatal(err)
 			}
 			msg := Message{Mode: mode, Speed: *speedFlag, Blink: *blinkFlag, Border: *borderFlag}
 
@@ -367,7 +416,7 @@ func main() {
 
 	buf, err := p.MarshalBinary()
 	if err != nil {
-		log.Printf("Cannot encode packet: %s", err)
+		log.Fatalf("Cannot encode packet: %s", err)
 	}
 	fmt.Printf("Marshalled data:\n%s", hex.Dump(buf))
 	if l := len(buf); l > 8192 {
