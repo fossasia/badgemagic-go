@@ -281,6 +281,14 @@ func checkSpeed(speed int) error {
 	return nil
 }
 
+// checkSettings validates the current values of the -mode and -speed flags
+func checkSettings(mode string, speed int) error {
+	if _, err := parseMode(mode); err != nil {
+		return err
+	}
+	return checkSpeed(speed)
+}
+
 func main() {
 	usbIDFlag := flag.String("devid", "0416:5020", "USB device ID")
 	deviceIndex := flag.Int("devnr", 0, "device index (default 0)")
@@ -296,6 +304,10 @@ func main() {
 	gfxFlag := flag.String("gfx", "", "Load image from file instead of message (repeatable)")
 	hintingFlag := flag.String("hinting", "full", "TTF hinting (full / none)")
 	flag.Parse()
+	// Checked here so that a bad value is rejected even if no message uses it
+	if err := checkSettings(*modeFlag, *speedFlag); err != nil {
+		log.Fatal(err)
+	}
 	var usbIDVendor, usbIDDevice uint16
 	fmt.Sscanf(*usbIDFlag, "%04x:%04x", &usbIDVendor, &usbIDDevice)
 	di, err := hid.Enumerate(usbIDVendor, usbIDDevice)
@@ -353,6 +365,9 @@ func main() {
 				if err := flag.Set(arg[1:], args[idx+1]); err != nil {
 					log.Fatalf("Invalid value %q for %s: %s", args[idx+1], arg, err)
 				}
+				if err := checkSettings(*modeFlag, *speedFlag); err != nil {
+					log.Fatal(err)
+				}
 				skipNextArg = true
 				continue
 			case "-blink":
@@ -370,9 +385,6 @@ func main() {
 			}
 			mode, err := parseMode(*modeFlag)
 			if err != nil {
-				log.Fatal(err)
-			}
-			if err := checkSpeed(*speedFlag); err != nil {
 				log.Fatal(err)
 			}
 			msg := Message{Mode: mode, Speed: *speedFlag, Blink: *blinkFlag, Border: *borderFlag}
